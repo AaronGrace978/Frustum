@@ -1,0 +1,44 @@
+== r1_old
+  "first_token_seconds": 78.97,
+  "decode_seconds_per_token": 2.1,
+  "disk_reads": 13791,
+== r1_new_noprefetch
+  "first_token_seconds": 73.68,
+  "decode_seconds_per_token": 1.864,
+  "disk_reads": 13758,
+  "fp8_hits": 0,
+== r1_new_prefetch
+  "first_token_seconds": 72.24,
+  "decode_seconds_per_token": 1.682,
+  "disk_reads": 13850,
+  "fp8_hits": 0,
+== r1_new_fp8
+  "first_token_seconds": 73.65,
+  "decode_seconds_per_token": 2.008,
+  "disk_reads": 13490,
+  "fp8_hits": 7306,
+== r2_old
+  "first_token_seconds": 76.22,
+  "decode_seconds_per_token": 1.916,
+  "disk_reads": 13669,
+== r2_new_noprefetch
+  "first_token_seconds": 72.31,
+  "decode_seconds_per_token": 1.892,
+  "disk_reads": 13733,
+  "fp8_hits": 0,
+== r2_new_prefetch
+  "first_token_seconds": 72.42,
+  "decode_seconds_per_token": 1.645,
+  "disk_reads": 13665,
+  "fp8_hits": 0,
+== r2_new_fp8
+  "first_token_seconds": 72.49,
+  "decode_seconds_per_token": 1.946,
+  "disk_reads": 13483,
+  "fp8_hits": 7306,
+== warm_start
+  "first_token_seconds": 71.5,
+  "decode_seconds_per_token": 1.671,
+  "disk_reads": 14406,
+  "fp8_hits": 0,
+DONE

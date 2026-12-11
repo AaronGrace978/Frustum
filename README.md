@@ -28,10 +28,21 @@ The model folder defaults to the parent of this folder. Set `FRUSTUM_MODEL` or p
 
 [`qwen_next_chat.py`](qwen_next_chat.py) runs [Qwen/Qwen3-Next-80B-A3B-Instruct](https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Instruct) (163 GB BF16, 48 layers, 512 experts with 10 active per token) on the same tiered expert cache as DeepSeek and GLM. About 3.7 GiB of dense weights stay on the GPU. The 6 MiB routed experts stream through the GPU tier, a host-RAM tier (`FRUSTUM_QWEN_HOST_GIB`, default 85% of free RAM above 6 GiB, up to 16 GiB) and the drive. The token embedding is read one row per token. It is a plain-PyTorch implementation of both layer types: gated full attention (every fourth layer) and Gated DeltaNet linear attention with a fixed-size recurrent state (the other 36). Follow-up turns that extend the previous token ids only process the new tokens. ActivatePrime 0.1.5 exposes it as "Qwen3-Next 80B".
 
-[`qwen_next_parity.py`](qwen_next_parity.py) checks it against the transformers 4.57 reference on a tiny random two-shard checkpoint (prefill, single-token decode and a multi-token append, with evictions and RAM-tier hits). Float32 agrees to 5e-6 of the logit scale, with the same argmax at every position. In bf16 it is as close to the float32 result as the reference's own bf16 path, or closer.
+[`qwen_next_parity.py`](qwen_next_parity.py) checks it against the transformers 4.57 or 5.x reference on a tiny random two-shard checkpoint (prefill, single-token decode and a multi-token append, with evictions and RAM-tier hits). Float32 agrees to 5e-6 of the logit scale, with the same argmax at every position. In bf16 it is as close to the float32 result as the reference's own bf16 path, or closer.
 
     python qwen_next_chat.py --prompt "Say hello." --max-new-tokens 8
     set QWEN_PARITY_TRANSFORMERS=<folder with transformers 4.57>  &  python qwen_next_parity.py
+
+## What v0.12 changes
+
+**Qwen4-35B-A3B** ([`qwen4_chat.py`](qwen4_chat.py)): a third architecture on the same expert cache, with hyper-connections (4 residual streams), a 38 GB hashed n-gram table read row by row from the drive, fused experts streamed per expert, and an optional MTP draft head (`FRUSTUM_QWEN4_MTP=1`) that checks [token, draft] in one pass, keeps the draft only when the model's own sampled token equals it, and rolls back otherwise. Context is capped at 2,048 tokens, where the QSA indexer is exactly causal attention. [`qwen4_parity.py`](qwen4_parity.py) checks it (and the MTP head) against transformers 5.27; float32 logits agree to 6e-6 of scale.
+
+**Shared Qwen runtime** ([`frustum_runtime.py`](frustum_runtime.py)): chunked Gated DeltaNet for prompts, next-layer expert prefetch in decode (`FRUSTUM_NEXT_PREFETCH`, on), temperature/top-k/top-p sampling, saved conversations restored after Stop or a model switch (`FRUSTUM_SAVED_CHATS`, 6), and two opt-in features that measured slower here: an FP8 expert tier (`FRUSTUM_EXPERT_FP8=1`) and hot-expert warm start (`FRUSTUM_WARM_GIB`). State lives in `~/.frustum` (`FRUSTUM_STATE_DIR`).
+
+On Qwen3-Next 80B from the T7, decode goes from 2.01 to 1.66 s/token (17% faster) and the first token from 77.6 to 72.3 s, with the same 24 token ids in every configuration ([`bench_v012.py`](bench_v012.py), [`v12_logs/`](v12_logs/)). See [`CHANGES_v0.12.md`](CHANGES_v0.12.md) and whitepaper Section 21.
+
+    python qwen4_chat.py --prompt "Say hello." --max-new-tokens 8
+    set QWEN_PARITY_TRANSFORMERS=<folder with transformers 5.27>  &  python qwen4_parity.py
 
 ## What v0.10 changes
 

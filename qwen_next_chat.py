@@ -32,6 +32,7 @@ import torch.nn.functional as F
 
 from expert_cache import TieredExpertCache
 from frustum_loader import Catalog, TensorRange
+from frustum_runtime import ExpertRuntime, gated_delta
 
 GIB = 2**30
 DTYPES = {'BF16': torch.bfloat16, 'F16': torch.float16, 'F32': torch.float32}
@@ -53,9 +54,12 @@ def auto_host_bytes(reserve=6 * GIB, cap=16 * GIB):
     return int(min(cap, max(0, available_ram() - reserve) * 0.85))
 
 
-class QwenNext:
+class QwenNext(ExpertRuntime):
+    DTYPES = DTYPES
+
     def __init__(self, folder, gpu_bytes, host_bytes=0, *, io_threads=4, cap_bytes=None, device='cuda'):
         """gpu_bytes: GPU bytes for dense weights plus the routed-expert tier."""
+        self.MODEL_ID = Path(folder).name
         self.catalog = catalog = Catalog(folder)
         cfg = self.cfg = catalog.config
         if cfg.get('model_type') != 'qwen3_next':
@@ -64,7 +68,11 @@ class QwenNext:
             raise ValueError('This engine expects every layer to be a MoE layer')
         self.device = torch.device(device)
         self.n_layers = cfg['num_hidden_layers']
-        self.interval = cfg['full_attention_interval']
+        # transformers >= 5 writes layer_types instead of full_attention_interval
+        interval = cfg.get('full_attention_interval')
+        types = cfg.get('layer_types') or ['full_attention' if (i + 1) % interval == 0 else 'linear_attention'
+                                           for i in range(self.n_layers)]
+        self.full_layers = {i for i, kind in enumerate(types[:self.n_layers]) if kind != 'linear_attention'}
         self.eps = cfg['rms_norm_eps']
         self.heads, self.kv_heads, self.head_dim = cfg['num_attention_heads'], cfg['num_key_value_heads'], cfg['head_dim']
         self.nk, self.nv = cfg['linear_num_key_heads'], cfg['linear_num_value_heads']
@@ -72,10 +80,12 @@ class QwenNext:
         self.kernel = cfg['linear_conv_kernel_dim']
         self.top_k, self.n_experts = cfg['num_experts_per_tok'], cfg['num_experts']
         self.norm_topk = cfg.get('norm_topk_prob', True)
-        rotary = int(self.head_dim * cfg.get('partial_rotary_factor', 1.0))
-        if cfg.get('rope_scaling'):
+        rope = cfg.get('rope_parameters') or {}  # transformers >= 5 nests the rope settings here
+        rotary = int(self.head_dim * rope.get('partial_rotary_factor', cfg.get('partial_rotary_factor', 1.0)))
+        if cfg.get('rope_scaling') or rope.get('rope_type', 'default') != 'default':
             raise ValueError('rope_scaling is not supported')
-        self.inv_freq = 1.0 / (cfg['rope_theta'] ** (torch.arange(0, rotary, 2, dtype=torch.int64).float().to(self.device) / rotary))
+        theta = rope.get('rope_theta', cfg.get('rope_theta'))
+        self.inv_freq = 1.0 / (theta ** (torch.arange(0, rotary, 2, dtype=torch.int64).float().to(self.device) / rotary))
 
         tensors = catalog.tensors
         self.embed = tensors['model.embed_tokens.weight']
@@ -102,7 +112,11 @@ class QwenNext:
         with ThreadPoolExecutor(max(1, io_threads)) as pool:
             for name, data in zip(dense, pool.map(lambda n: self.reader.read(tensors[n]), dense)):
                 self.w[name] = self._tensor(data, tensors[name])
+        self.setup_runtime(one_expert, expert_bytes)
         self.reset()
+
+    def router_weight(self, layer):
+        return self.w.get(f'model.layers.{layer}.mlp.gate.weight')
 
     def _tensor(self, data, item):
         raw = torch.frombuffer(data, dtype=torch.uint8).to(self.device)
@@ -119,7 +133,10 @@ class QwenNext:
         self.store.close()
 
     def metrics(self):
-        return self.store.stats()
+        stats = {**self.store.stats(), **self.runtime_stats()}
+        if getattr(self, 'drafts', 0):
+            stats.update(mtp_drafts=self.drafts, mtp_accepted=self.accepted)
+        return stats
 
     # ---- building blocks ----
     def norm(self, x, weight):
@@ -188,23 +205,13 @@ class QwenNext:
         k = k.reshape(T, nk, dk).repeat_interleave(r, 1)
         v = v.reshape(T, nv, dv).float()
         beta = b.sigmoid().float()
-        g = (-w[p + 'A_log'].float().exp() * F.softplus(a.float() + w[p + 'dt_bias'])).exp()
+        g = -w[p + 'A_log'].float().exp() * F.softplus(a.float() + w[p + 'dt_bias'])  # log decay
         # l2norm as transformers/FLA define it (rsqrt of sum of squares + eps), then the 1/sqrt(dk) scale.
         q, k = q.float(), k.float()
         q = q * torch.rsqrt((q * q).sum(-1, keepdim=True) + 1e-6) * dk ** -0.5
         k = k * torch.rsqrt((k * k).sum(-1, keepdim=True) + 1e-6)
-
-        state = self.state.get(layer)
-        if state is None:
-            state = torch.zeros(nv, dk, dv, device=x.device, dtype=torch.float32)
-        out = torch.empty(T, nv, dv, device=x.device, dtype=torch.float32)
-        for t in range(T):  # gated delta rule, one position at a time
-            state = state * g[t][:, None, None]
-            remembered = torch.einsum('hk,hkv->hv', k[t], state)
-            delta = (v[t] - remembered) * beta[t][:, None]
-            state = state + k[t][:, :, None] * delta[:, None, :]
-            out[t] = torch.einsum('hk,hkv->hv', q[t], state)
-        self.state[layer] = state
+        # v0.12: many tokens run chunked (frustum_runtime.gated_delta); one token is the per-step rule.
+        out, self.state[layer], _ = gated_delta(q, k, v, g, beta, self.state.get(layer))
 
         out = self.gated_norm(out.to(x.dtype).reshape(-1, dv), z.reshape(-1, dv), w[p + 'norm.weight'])
         return F.linear(out.reshape(T, nv * dv), w[p + 'out_proj.weight'])
@@ -212,35 +219,11 @@ class QwenNext:
     def mlp(self, x, gate, up, down):
         return F.linear(F.silu(F.linear(x, gate)) * F.linear(x, up), down)
 
-    def expert(self, layer, e):
-        entry = self.store.get((layer, e))
-        shaped = getattr(entry, 'shaped', None)
-        if shaped is None:
-            names = self.store.plan[(layer, e)]
-            shaped = entry.shaped = [raw.view(DTYPES[self.catalog.tensors[n].dtype]).reshape(self.catalog.tensors[n].shape)
-                                     for raw, n in zip(entry.tensors, names)]
-        return shaped
-
     def moe(self, x, layer, p):
         w = self.w
-        probs = F.softmax(F.linear(x, w[p + 'gate.weight']), dim=-1, dtype=torch.float)
-        weights, chosen = probs.topk(self.top_k, dim=-1)
-        if self.norm_topk:
-            weights = weights / weights.sum(-1, keepdim=True)
-        weights = weights.to(x.dtype)
-        experts = sorted(set(chosen.flatten().tolist()))
-        keys = [(layer, e) for e in experts]
-        store = self.store
-        store.begin_layer(keys)
-        store.prefetch(keys)
-        # Experts already on the GPU first, then RAM hits, then drive reads in the order issued,
-        # so the GPU works while the drive is still reading.
-        keys.sort(key=lambda key: 0 if key in store.cache else 1 if key in store.ram else 2)
-        result = torch.zeros_like(x, dtype=torch.float32)
-        for key in keys:
-            rows, rank = torch.where(chosen == key[1])
-            out = self.mlp(x[rows], *self.expert(*key)) * weights[rows, rank, None]
-            result.index_add_(0, rows, out.float())
+        # frustum_runtime.route: GPU hits first, then RAM, then drive reads in the order issued;
+        # in decode it also starts reading the next layer's likely experts.
+        result = self.route(x, layer, w[p + 'gate.weight'], lambda rows, ws: self.mlp(rows, *ws))
         shared = self.mlp(x, w[p + 'shared_expert.gate_proj.weight'], w[p + 'shared_expert.up_proj.weight'],
                           w[p + 'shared_expert.down_proj.weight'])
         shared = torch.sigmoid(F.linear(x, w[p + 'shared_expert_gate.weight'])) * shared
@@ -266,7 +249,7 @@ class QwenNext:
             for layer in range(self.n_layers):
                 p = f'model.layers.{layer}.'
                 h = self.norm(x, self.w[p + 'input_layernorm.weight'])
-                if (layer + 1) % self.interval == 0:
+                if layer in self.full_layers:
                     x = x + self.attention(h, p + 'self_attn.', layer, pos)
                 else:
                     x = x + self.linear_attention(h, p + 'linear_attn.', layer)

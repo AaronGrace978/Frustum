@@ -1,4 +1,4 @@
-"""Build Frustum_loader_Whitepaper_v0.11.0.pdf from this script and whitepaper/assets.
+"""Build Frustum_loader_Whitepaper_v0.12.0.pdf from this script and whitepaper/assets.
 
 Run from the repo root:  python whitepaper/build_whitepaper.py
 Needs reportlab and pypdf. Evidence JSONs in the repo root are embedded as attachments.
@@ -18,8 +18,8 @@ from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, Prefo
 ROOT = Path(__file__).resolve().parent.parent
 WP = ROOT / 'whitepaper'
 A = WP / 'assets'
-OUT = WP / 'Frustum_loader_Whitepaper_v0.11.0.pdf'
-VERSION = 'Version 0.11.0 | November 17, 2026'
+OUT = WP / 'Frustum_loader_Whitepaper_v0.12.0.pdf'
+VERSION = 'Version 0.12.0 | December 10, 2026'
 
 FONT_DIRS = [Path('/usr/share/fonts/truetype/dejavu'), Path('C:/Windows/Fonts')]
 
@@ -113,7 +113,7 @@ def on_page(canvas, doc):
     canvas.setStrokeColor(TEAL)
     canvas.setLineWidth(1.6)
     canvas.line(0.75 * inch, h - 0.66 * inch, w - 0.75 * inch, h - 0.66 * inch)
-    canvas.drawString(0.75 * inch, 0.5 * inch, f'{VERSION} | Measured v0.8-v0.10 benchmarks; live DeepSeek and Qwen3-Next runs')
+    canvas.drawString(0.75 * inch, 0.5 * inch, f'{VERSION} | Measured v0.8-v0.12 benchmarks; live DeepSeek and Qwen3-Next runs')
     canvas.drawRightString(w - 0.75 * inch, 0.5 * inch, str(doc.page))
     canvas.restoreState()
 
@@ -126,7 +126,7 @@ def story():
           P(f'Technical whitepaper | {VERSION}'),
           P('Project concept, architecture and direction: <b>Aaron Grace</b>. '
             'Engineering contributors: <b>OpenAI</b> (ChatGPT and Codex, v0.1 to v0.4 implementation and analysis) and '
-            '<b>Claude / Anthropic</b> (v0.5-v0.10 I/O, placement, cache, attention, kernel and measurement engineering). '
+            '<b>Claude / Anthropic</b> (v0.5-v0.12 I/O, placement, cache, attention, kernel and measurement engineering, and the Qwen3-Next and Qwen4 engines). '
             f'Contributor: Dino Buddy {DINO}. The project also received assistance from DinoClaw, '
             'Aaron Grace\u2019s original agent runtime.'),
           P('The project was previously published as <i>Frusium_loader</i>. The name is now Frustum_loader: '
@@ -146,8 +146,10 @@ def story():
             'next-layer prefetch, measured slower and stay off by default. Version 0.9 lets attention extend the '
             'conversation state by many tokens in one pass, so follow-up turns start replying 38% to 51% sooner, with '
             'the same reply tokens (Section 18). Version 0.10 trims GPU and Python overhead with bit-identical '
-            'results and records research notes and a roadmap (Sections 19 and 21). A second large model, Qwen3-Next 80B (163 GB), now runs on the same expert '
-            'cache at about 0.6-0.8 tokens per second (Section 20).'),
+            'results and records research notes and a roadmap (Sections 19 and 22). A second large model, Qwen3-Next 80B (163 GB), now runs on the same expert '
+            'cache at about 0.6-0.8 tokens per second (Section 20). Version 0.12 adds a third architecture, Qwen4 35B, with '
+            'hyper-connections, a 38 GB n-gram table read row by row from the drive and an optional multi-token-prediction '
+            'draft head, plus shared engine features that make Qwen3-Next decode 17% faster with the same tokens (Section 21).'),
           table([
               ['DeepSeek V4.1 Flash, measured', 'RTX 5060 Ti 16 GB, checkpoint on a T7 at a 10 Gbps USB port'],
               ['v0.7 defaults (buffered reads)', '5.69 s/token decode, 63.0 s to first token (bench_e2e.py median)'],
@@ -155,6 +157,7 @@ def story():
               ['v0.9 follow-up turn, 8 new tokens', '22.1 s to first reply token, was 35.8 s'],
               ['v0.9 follow-up turn, 29 new tokens', '60.1 s to first reply token, was 123.7 s'],
               ['Qwen3-Next 80B (163 GB BF16), first live run', '88 tokens in 132.3 s (0.79 tok/s); 96 tokens in 195.4 s (0.56 tok/s)'],
+              ['Qwen3-Next 80B, v0.11 vs v0.12 (bench, 2 rounds)', '2.01 to 1.66 s/token decode, 77.6 to 72.3 s to first token, same 24 tokens'],
           ]),
           table([
               ['Checkpoint', 'Live result in ActivatePrime (v0.5.1, T7 on USB-C)'],
@@ -188,10 +191,11 @@ def story():
               ['18', 'v0.9: batched follow-up prompts'],
               ['19', 'v0.10: less GPU and Python overhead per token'],
               ['20', 'Qwen3-Next 80B: first live run'],
-              ['21', 'Research notes and future directions'],
-              ['22', 'Interpretation and limitations'],
-              ['23', 'Reproduction and integration'],
-              ['24', 'Contributors and references'],
+              ['21', 'v0.12: Qwen4 35B and shared engine features'],
+              ['22', 'Research notes and future directions'],
+              ['23', 'Interpretation and limitations'],
+              ['24', 'Reproduction and integration'],
+              ['25', 'Contributors and references'],
               ['A', 'Run evidence (embedded attachments)'],
           ], widths=(0.8 * inch, 5.9 * inch)),
           picture(A / 'deepseek_progress.png', 5.0 * inch,
@@ -800,8 +804,72 @@ def story():
                   'inspector (load, prefill, decode, layer progress, rate) and the memory placement.'),
           PageBreak()]
 
+    # ---------------------------------------------------------------- 21 (v0.12)
+    s += [H1('21. v0.12: Qwen4 35B and shared engine features'),
+          P('Version 0.12 adds a third architecture and moves the features the two Qwen engines share into one module, '
+            'frustum_runtime.py. Every change was checked against the transformers reference on tiny random '
+            'checkpoints with the real on-disk layout before it touched a real model.'),
+          H2('Qwen4-35B-A3B'),
+          P('Qwen4 35B is a mixture-of-experts model with about 3 billion active parameters per token: 40 layers '
+            '(30 Gated DeltaNet, 10 gated full attention), 256 experts of 6 MiB with 8 active per token, and a '
+            '114 GB BF16 checkpoint. qwen4_chat.py is a plain-PyTorch port of transformers 5.27 modeling_qwen4_moe. '
+            'Four pieces are new to Frustum. <b>Hyper-connections</b>: the residual stream is four copies of the '
+            'hidden state; a gated residual mixes them into each block’s input and adds the block output back per '
+            'stream, and the final mixer replaces the usual output norm. <b>PLE</b>: hashed 2- and 3-gram ids '
+            '(16 heads, restarted after EOS) index a 38 GB n-gram table stored as 128 row shards. Frustum leaves it '
+            'on the drive: each token reads 16 rows of 256 bytes, the same treatment as the token embedding. '
+            '<b>Fused experts</b>: each layer stores its experts as one 3-D tensor; every expert is a contiguous '
+            'slice, registered as its own catalog range, so the tiered cache streams them unchanged. <b>QSA</b>: the '
+            'sparse attention indexer keeps 2,048 tokens as whole groups of 4 plus the unfinished group. Below 2,048 '
+            'tokens that is every earlier token, so the engine uses plain causal attention and caps context at 2,048: '
+            'exact, not an approximation.'),
+          H2('Multi-token-prediction drafts'),
+          P('The checkpoint includes an MTP block that predicts the token after next from the last layer’s four '
+            'streams and the next token’s embedding. With FRUSTUM_QWEN4_MTP=1 the engine drafts one token per step '
+            'and checks [token, draft] in a single pass. The draft is kept only when the model’s own sampled token '
+            'equals it, so the output follows the model’s distribution exactly. A rejected draft is undone: the '
+            'pass saves the recurrent, convolution and n-gram convolution state before its last token and truncates '
+            'the attention cache. The MTP block keeps its own attention cache and only ever sees validated tokens.'),
+          table([
+              ['Check (tiny random Qwen4, float32)', 'Result'],
+              ['Logits, 90 positions (70 chunked prefill, 3 decode, saved and restored state, 17-token append)', '5.9e-6 of scale, same argmax everywhere'],
+              ['MTP draft logits vs transformers MtpModel, 89 positions', '4.4e-6 of scale, same argmax everywhere'],
+              ['Two-token pass then rollback vs one-token pass', '6.6e-7'],
+              ['Greedy decoding with MTP drafts vs without (natural and oracle drafts, 12 accepted)', 'identical tokens'],
+          ], widths=(4.3 * inch, 2.4 * inch)),
+          H2('Shared engine features'),
+          table([
+              ['Feature', 'What it does', 'Default'],
+              ['Chunked Gated DeltaNet', 'Prompts run in 64-token blocks of matrix products instead of one Python step per token. Agrees with the per-step rule to 1.5e-15 in float64.', 'on'],
+              ['Next-layer expert prefetch', 'In decode, the next layer’s router applied to this layer’s MoE input guesses the next experts; their reads start as speculative reads that are cancelled if wrong.', 'on'],
+              ['Sampling', 'Temperature, top-k and top-p for every backend; temperature 0 is greedy. Exposed in ActivatePrime 0.1.8.', 'T 0.7, p 0.9, k 20 in the app'],
+              ['Saved conversations', 'Engine state saved after each reply (about 70 MB) and restored when a later prompt extends it, e.g. after Stop or a model switch.', 'last 6'],
+              ['FP8 expert tier', 'Experts on the GPU as e4m3 with a scale per row (2.6% weight error), about twice as many per GiB.', 'off'],
+              ['Hot-expert warm start', 'Reads the most-used experts of earlier sessions into the tiers at load.', 'off'],
+          ], widths=(1.55 * inch, 4.0 * inch, 1.15 * inch)),
+          H2('Measured on Qwen3-Next 80B'),
+          table([
+              ['Configuration (two interleaved rounds)', 'First token', 'Decode', 'Mean decode'],
+              ['v0.11', '78.97 / 76.22 s', '2.100 / 1.916 s', '2.01 s/token'],
+              ['v0.12, prefetch off', '73.68 / 72.31 s', '1.864 / 1.892 s', '1.88 s/token'],
+              ['v0.12 defaults', '72.24 / 72.42 s', '1.682 / 1.645 s', '1.66 s/token'],
+              ['v0.12 + FP8 expert tier', '73.65 / 72.49 s', '2.008 / 1.946 s', '1.98 s/token'],
+              ['v0.12 + warm start (682 experts, 6.3 s)', '71.50 s', '1.671 s', '1.67 s/token'],
+          ], widths=(2.6 * inch, 1.4 * inch, 1.4 * inch, 1.3 * inch)),
+          P('Greedy, a 253-token prompt and 24 reply tokens, one fresh process per run, checkpoint on the T7. All nine '
+            'runs produced the same 24 token ids, FP8 included. The Qwen4 download was writing to the same drive, so '
+            'absolute times are pessimistic; the rounds were interleaved so each configuration saw the same '
+            'conditions. With the defaults, decode is 17% faster than v0.11 (0.50 to 0.60 tokens/s), most of it from '
+            'next-layer prefetch. The first token improves only 7%: prompt processing reads about 13,700 experts '
+            '(about 80 GiB) in 72 s, so it is bound by the drive, not by the per-token loop that chunking removed. '
+            'The FP8 tier and warm start did not pay off on this machine: FP8 barely reduced drive reads and added '
+            'quantisation work, and warm start spent 6.3 s at load to save about 1 s. Both stay available for '
+            'machines with different balances. The Qwen4 live run and the MTP speedup await the end of the '
+            'checkpoint download.'),
+          PageBreak()]
+
     # ---------------------------------------------------------------- 20 (research and directions)
-    s += [H1('21. Research notes and future directions'),
+    s += [H1('22. Research notes and future directions'),
           P('This section records the measurements, analyses and ideas from the v0.8 to v0.10 work that did not '
             'become features, so that later work can start from them.'),
           H2('Live app results on the same day (ActivatePrime, v0.7 code, T7 on a 10 Gbps port)'),
@@ -885,7 +953,7 @@ def story():
               ['5', 'DSpark drafter in shadow mode to measure acceptance, then decide', 'Yes if verified'],
               ['6', 'Opt-in fast mode: cache-aware routing and fewer experts per token', 'No; quality must be measured'],
           ], widths=(0.8 * inch, 4.6 * inch, 1.3 * inch)),
-          H1('22. Interpretation and limitations'),
+          H1('23. Interpretation and limitations'),
           H2('Bandwidth first'),
           P('An all-miss pass through six routed FP4 experts in each of 40 layers requests about 4.5 GB. At 50 MB/s '
             'that is roughly 90 s of transfer; at 500 MB/s it is roughly 9 s. Expert reuse, the GPU and host tiers, '
@@ -913,7 +981,7 @@ def story():
           PageBreak()]
 
     # ---------------------------------------------------------------- 19
-    s += [H1('23. Reproduction and integration'),
+    s += [H1('24. Reproduction and integration'),
           H2('Environment'),
           P('Launchers look for Python in this order: FRUSTUM_PYTHON, .venv\\Scripts\\python.exe in the project folder, '
             'then the original Codex environment. A fresh machine:'),
@@ -979,7 +1047,7 @@ def story():
           PageBreak()]
 
     # ---------------------------------------------------------------- 19
-    s += [H1('24. Contributors and references'),
+    s += [H1('25. Contributors and references'),
           table([
               ['Contributor', 'Role'],
               ['Aaron Grace', 'Project concept, architecture, original engine, hardware testing and direction'],
@@ -1022,8 +1090,11 @@ def story():
             '(follow-up time to first token 38% to 51% lower, same reply tokens), and scripted multi-turn runs. '
             '0.10.0 a bit-identical fused activation kernel with a self-checking fallback, one quantization shared by '
             'w1 and w3, and CPU-side scale checks that remove per-expert GPU synchronisations; research notes, the '
-            'DSpark analysis and a roadmap (Section 21). 0.11.0 first live run of Qwen3-Next 80B (163 GB) on the same '
-            'expert cache: 0.56-0.79 tokens/s from the T7 in ActivatePrime 0.1.5 (Section 20).'),
+            'DSpark analysis and a roadmap (Section 22). 0.11.0 first live run of Qwen3-Next 80B (163 GB) on the same '
+            'expert cache: 0.56-0.79 tokens/s from the T7 in ActivatePrime 0.1.5 (Section 20). 0.12.0 Qwen4 35B engine '
+            '(hyper-connections, PLE n-gram table on the drive, MTP drafts with exact acceptance and rollback), chunked '
+            'linear-attention prompts, next-layer expert prefetch for the Qwen engines, sampling in every backend, saved '
+            'conversations, and opt-in FP8 expert tier and warm start, both measured and left off (Section 21).'),
           PageBreak()]
 
     # ---------------------------------------------------------------- appendix
@@ -1080,6 +1151,9 @@ EVIDENCE = [
     ('v10_logs/between_layer_profile.txt', 'Per-section time while the drive is idle between layers'),
     ('v11_logs/qwen_next_first_live_run.txt', 'Qwen3-Next 80B first live run: event log and run inspector numbers'),
     ('v10_logs/expert_union.txt', 'Distinct experts per layer for consecutive decode tokens (DSpark analysis)'),
+    ('CHANGES_v0.12.md', 'v0.12 Qwen4 engine, shared runtime features, checks and measurements'),
+    ('v12_logs/v012_ab_results.json', 'v0.11 vs v0.12 feature A/B on Qwen3-Next 80B, all per-run records'),
+    ('v12_logs/run_ab.sh', 'The A/B script'),
 ]
 
 
@@ -1087,7 +1161,7 @@ def build():
     tmp = OUT.with_suffix('.tmp.pdf')
     doc = SimpleDocTemplate(str(tmp), pagesize=letter, leftMargin=0.9 * inch, rightMargin=0.9 * inch,
                             topMargin=0.95 * inch, bottomMargin=0.85 * inch,
-                            title='Frustum_loader Whitepaper v0.7.0', author='Aaron Grace',
+                            title='Frustum_loader Whitepaper v0.12.0', author='Aaron Grace',
                             subject='SSD-streamed mixture-of-experts inference on a 16 GB GPU')
     doc.build(story(), onFirstPage=on_page, onLaterPages=on_page)
     from pypdf import PdfReader, PdfWriter
@@ -1096,7 +1170,7 @@ def build():
         p = ROOT / name
         if p.exists():
             w.add_attachment(name, p.read_bytes())
-    w.add_metadata({'/Title': 'Frustum_loader Whitepaper v0.7.0', '/Author': 'Aaron Grace'})
+    w.add_metadata({'/Title': 'Frustum_loader Whitepaper v0.12.0', '/Author': 'Aaron Grace'})
     with open(OUT, 'wb') as f:
         w.write(f)
     tmp.unlink()

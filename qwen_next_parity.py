@@ -5,8 +5,9 @@ Builds a small Qwen3NextForCausalLM with random weights (every parameter perturb
 checkpoint with an index, loads it through Frustum's Catalog and tiered expert cache (with a GPU
 tier too small for all experts plus a RAM tier, so eviction and host hits happen), and compares
 logits position by position:
-  prefill of 5 tokens, then 3 single-token decode steps, then one 4-token append,
-against one full-sequence forward of the reference.
+  prefill of 70 tokens (chunked linear attention), then 3 single-token decode steps, then one
+  17-token append (chunked again), against one full-sequence forward of the reference.
+v0.12 also checks that a saved conversation restores to the same logits.
 
 Needs transformers >= 4.57 (Qwen3-Next). Point QWEN_PARITY_TRANSFORMERS at a folder that holds it
 (e.g. a pip --target install) if it is not installed in this environment:
@@ -20,6 +21,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+
+os.environ.setdefault('FRUSTUM_WARM_GIB', '0')
 
 extra = os.environ.get('QWEN_PARITY_TRANSFORMERS')
 if extra:
@@ -41,7 +44,20 @@ def tiny_config(Config):
 
 
 def save_checkpoint(model, config, folder, dtype):
-    from safetensors.torch import save_file
+    """Save in the original Qwen3-Next checkpoint layout (one tensor per expert), sharded with an index."""
+    from safetensors.torch import load_file, save_file
+    import transformers
+    if int(transformers.__version__.split('.')[0]) >= 5:
+        # transformers 5 keeps experts fused in memory; save_pretrained converts back to the
+        # checkpoint layout the engine reads.
+        model.save_pretrained(folder, max_shard_size='200KB')
+        index = folder / 'model.safetensors.index.json'
+        if not index.exists():
+            raise SystemExit('save_pretrained wrote no shard index; lower max_shard_size')
+        state = {}
+        for name in set(json.loads(index.read_text())['weight_map'].values()):
+            state.update(load_file(str(folder / name)))
+        return state
     state = {k: v.detach().to(dtype).contiguous() for k, v in model.state_dict().items()}
     names = sorted(state)
     shards = {'model-00001-of-00002.safetensors': names[::2], 'model-00002-of-00002.safetensors': names[1::2]}
@@ -80,7 +96,7 @@ def main():
         else:
             param.copy_(torch.randn_like(param) * 0.15)
     ref = ref.to(dtype)
-    ids = torch.randint(0, config.vocab_size, (12,)).tolist()
+    ids = torch.randint(0, config.vocab_size, (90,)).tolist()
     expected = ref(torch.tensor([ids])).logits[0].float()
     # The same (rounded) weights evaluated in float32: what both bf16 engines are approximating.
     exact = ref.float()(torch.tensor([ids])).logits[0] if dtype != torch.float32 else expected
@@ -88,7 +104,9 @@ def main():
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp)
+        folder = Path(tmp) / 'model'
+        folder.mkdir()
+        os.environ['FRUSTUM_STATE_DIR'] = str(Path(tmp) / 'state')
         state = save_checkpoint(ref, config, folder, dtype)
         dense = sum(v.numel() * v.element_size() for k, v in state.items()
                     if '.mlp.experts.' not in k and k != 'model.embed_tokens.weight')
@@ -96,11 +114,14 @@ def main():
         # 7 experts fit on the GPU (of 64), 40 in RAM: evictions, host hits and drive reads all happen.
         engine = QwenNext(folder, dense + 7 * one, 40 * one, device=device)
         try:
-            got = [engine.forward(ids[:5], all_positions=True)]
-            for i in range(5, 8):
+            got = [engine.forward(ids[:70], all_positions=True)]
+            for i in range(70, 73):
                 got.append(engine.forward([ids[i]], all_positions=True))
+            engine.save_conversation()
+            engine.reset()
+            assert engine.restore_conversation(ids) == 73, 'saved conversation not restored'
             suffix, reused = prompt_suffix(engine, ids)
-            assert reused == 8 and suffix == ids[8:], (reused, suffix)
+            assert reused == 73 and suffix == ids[73:], (reused, suffix)
             got.append(engine.forward(suffix, all_positions=True))
             got = torch.cat(got).cpu()
             stats = engine.metrics()
