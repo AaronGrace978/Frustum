@@ -881,6 +881,10 @@ def story():
             'machine (1.1 against 0.6 tokens/s): it reads 8 experts in each of 40 layers per token against 10 in 48, and '
             'its 114 GB checkpoint is smaller, so the 22 GiB of GPU and RAM tiers hold a larger share of it. These are '
             'single runs with the run inspector\u2019s timing. The MTP speedup is not measured yet.'),
+          picture(A / 'activateprime_qwen4_live.png', 6.7 * inch,
+                  'Figure 6. ActivatePrime 0.1.8 running Qwen4 35B from the T7: the conversation, the run inspector '
+                  '(first token 20 s, 1.08 tokens/s), the new Sampling card (temperature 0.8, top-p 0.9) and the memory '
+                  'placement. Screenshot by Aaron Grace.'),
           PageBreak()]
 
     # ---------------------------------------------------------------- 20 (research and directions)
