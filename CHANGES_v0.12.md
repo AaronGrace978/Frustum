@@ -88,4 +88,16 @@ interleaved so each configuration saw the same conditions.
 - FP8 and warm start did not pay off on this machine and stay opt-in.
 - Saved conversations are not in this table: they replace a full re-prefill (~72 s here) after Stop
   or a model switch with loading ~70 MB of state.
-- Qwen4 MTP speedup: not measured yet (checkpoint still downloading). Parity shows it is exact.
+- Qwen4 MTP speedup: not measured yet. Parity shows it is exact.
+
+Qwen4 35B, first live run (ActivatePrime 0.1.8, checkpoint on the T7, sampling T 0.8 / top-p 0.9, MTP off;
+`v12_logs/qwen4_first_live_run.txt`): dense 4.3 GiB GPU, experts 6.5 GiB GPU + 15.5 GiB RAM.
+
+| Turn | New / cached tokens | First token | Reply |
+|---|---|---|---|
+| 1 | 24 / 0 | 32 s (incl. loading) | 20 tokens in 34.9 s, 1.17 tok/s |
+| 2 | 43 / 44 | 20 s | 96 tokens in 105.5 s, 1.11 tok/s |
+| 3 | 48 / 182 | 20 s | 96 tokens in 108.7 s, 1.08 tok/s |
+
+Coherent replies; about twice Qwen3-Next's decode rate on the same machine (8 experts x 40 layers per
+token against 10 x 48, and a smaller checkpoint so the GPU and RAM tiers cover more of it).

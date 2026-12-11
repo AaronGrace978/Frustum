@@ -113,7 +113,7 @@ def on_page(canvas, doc):
     canvas.setStrokeColor(TEAL)
     canvas.setLineWidth(1.6)
     canvas.line(0.75 * inch, h - 0.66 * inch, w - 0.75 * inch, h - 0.66 * inch)
-    canvas.drawString(0.75 * inch, 0.5 * inch, f'{VERSION} | Measured v0.8-v0.12 benchmarks; live DeepSeek and Qwen3-Next runs')
+    canvas.drawString(0.75 * inch, 0.5 * inch, f'{VERSION} | Measured v0.8-v0.12 benchmarks; live DeepSeek, Qwen3-Next and Qwen4 runs')
     canvas.drawRightString(w - 0.75 * inch, 0.5 * inch, str(doc.page))
     canvas.restoreState()
 
@@ -149,7 +149,8 @@ def story():
             'results and records research notes and a roadmap (Sections 19 and 22). A second large model, Qwen3-Next 80B (163 GB), now runs on the same expert '
             'cache at about 0.6-0.8 tokens per second (Section 20). Version 0.12 adds a third architecture, Qwen4 35B, with '
             'hyper-connections, a 38 GB n-gram table read row by row from the drive and an optional multi-token-prediction '
-            'draft head, plus shared engine features that make Qwen3-Next decode 17% faster with the same tokens (Section 21).'),
+            'draft head, plus shared engine features that make Qwen3-Next decode 17% faster with the same tokens (Section 21). '
+            'Its first live run, from the T7, replies at about 1.1 tokens per second.'),
           table([
               ['DeepSeek V4.1 Flash, measured', 'RTX 5060 Ti 16 GB, checkpoint on a T7 at a 10 Gbps USB port'],
               ['v0.7 defaults (buffered reads)', '5.69 s/token decode, 63.0 s to first token (bench_e2e.py median)'],
@@ -158,6 +159,7 @@ def story():
               ['v0.9 follow-up turn, 29 new tokens', '60.1 s to first reply token, was 123.7 s'],
               ['Qwen3-Next 80B (163 GB BF16), first live run', '88 tokens in 132.3 s (0.79 tok/s); 96 tokens in 195.4 s (0.56 tok/s)'],
               ['Qwen3-Next 80B, v0.11 vs v0.12 (bench, 2 rounds)', '2.01 to 1.66 s/token decode, 77.6 to 72.3 s to first token, same 24 tokens'],
+              ['Qwen4 35B (114 GB BF16), first live run', '96 tokens in 105.5 s (1.11 tok/s); follow-ups start replying after 20 s'],
           ]),
           table([
               ['Checkpoint', 'Live result in ActivatePrime (v0.5.1, T7 on USB-C)'],
@@ -864,8 +866,21 @@ def story():
             '(about 80 GiB) in 72 s, so it is bound by the drive, not by the per-token loop that chunking removed. '
             'The FP8 tier and warm start did not pay off on this machine: FP8 barely reduced drive reads and added '
             'quantisation work, and warm start spent 6.3 s at load to save about 1 s. Both stay available for '
-            'machines with different balances. The Qwen4 live run and the MTP speedup await the end of the '
-            'checkpoint download.'),
+            'machines with different balances.'),
+          H2('Qwen4 35B: first live run (ActivatePrime 0.1.8, checkpoint on the T7)'),
+          table([
+              ['Turn', 'Prompt processing', 'Reply'],
+              ['1 (24 new tokens)', 'First token after 32 s, including loading', '20 tokens in 34.9 s, 1.17 tokens/s'],
+              ['2 (43 new tokens, 44 cached)', 'First token after 20 s', '96 tokens in 105.5 s, 1.11 tokens/s'],
+              ['3 (48 new tokens, 182 cached)', 'First token after 20 s', '96 tokens in 108.7 s, 1.08 tokens/s'],
+          ], widths=(2.2 * inch, 2.3 * inch, 2.2 * inch)),
+          P('Run by Aaron Grace in the app with sampling at temperature 0.8 and top-p 0.9, MTP drafts off. Placement '
+            'chosen automatically: dense weights 4.3 GiB on the GPU, routed experts 6.5 GiB on the GPU plus 15.5 GiB of '
+            'RAM, the rest of the experts and the n-gram table read from the T7. Replies were coherent and on topic, and '
+            'each follow-up processed only its new tokens. Qwen4 decodes about twice as fast as Qwen3-Next on the same '
+            'machine (1.1 against 0.6 tokens/s): it reads 8 experts in each of 40 layers per token against 10 in 48, and '
+            'its 114 GB checkpoint is smaller, so the 22 GiB of GPU and RAM tiers hold a larger share of it. These are '
+            'single runs with the run inspector\u2019s timing. The MTP speedup is not measured yet.'),
           PageBreak()]
 
     # ---------------------------------------------------------------- 20 (research and directions)
@@ -1094,7 +1109,8 @@ def story():
             'expert cache: 0.56-0.79 tokens/s from the T7 in ActivatePrime 0.1.5 (Section 20). 0.12.0 Qwen4 35B engine '
             '(hyper-connections, PLE n-gram table on the drive, MTP drafts with exact acceptance and rollback), chunked '
             'linear-attention prompts, next-layer expert prefetch for the Qwen engines, sampling in every backend, saved '
-            'conversations, and opt-in FP8 expert tier and warm start, both measured and left off (Section 21).'),
+            'conversations, and opt-in FP8 expert tier and warm start, both measured and left off; first live Qwen4 run, '
+            'about 1.1 tokens/s from the T7 in ActivatePrime 0.1.8 (Section 21).'),
           PageBreak()]
 
     # ---------------------------------------------------------------- appendix
@@ -1154,6 +1170,7 @@ EVIDENCE = [
     ('CHANGES_v0.12.md', 'v0.12 Qwen4 engine, shared runtime features, checks and measurements'),
     ('v12_logs/v012_ab_results.json', 'v0.11 vs v0.12 feature A/B on Qwen3-Next 80B, all per-run records'),
     ('v12_logs/run_ab.sh', 'The A/B script'),
+    ('v12_logs/qwen4_first_live_run.txt', 'Qwen4 35B first live run: event log and run inspector numbers'),
 ]
 
 

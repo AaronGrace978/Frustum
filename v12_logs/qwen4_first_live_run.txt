@@ -1,0 +1,38 @@
+Qwen4-35B-A3B first live run: ActivatePrime 0.1.8 (Frustum v0.12), December 10, 2026
+Machine: RTX 5060 Ti 16 GB, 32 GB RAM, checkpoint (114 GB BF16) on a Samsung T7 at a USB-C port.
+Run by Aaron Grace in the app; numbers are the run inspector's own. Sampling: temperature 0.8, top-p 0.9, top-k 20.
+MTP drafts off (default). Next-layer prefetch on (default).
+
+Placement: dense 4.3 GiB on the GPU; experts 6.5 GiB GPU + 15.5 GiB RAM; the rest and the PLE n-gram table read from the T7.
+
+Turn  New tokens  Cached  First token  Reply                Rate
+1     24          0       32 s         20 tokens in 34.9 s   1.17 tok/s (first token includes loading)
+2     43          44      20 s         96 tokens in 105.5 s  1.11 tok/s (hit the 96-token cap)
+3     48          182     20 s         96 tokens in 108.7 s  1.08 tok/s (hit the 96-token cap)
+
+Replies were coherent and on topic. As expected of a model with no knowledge of how it is deployed, it said it
+runs in the cloud, and guessed that a 105 GiB download must be quantized (it is the full BF16 checkpoint).
+
+Event log
+23:33:38 Selected Qwen4 35B
+23:33:40 Request · Qwen4 35B · 1 message
+23:33:40 Loading Frustum backend…
+23:33:42 Loading Qwen4 dense weights…
+23:33:53 Qwen4 placement · dense 4.3 GiB · experts 6.5 GiB GPU + 15.5 GiB RAM
+23:33:54 Processing prompt…
+23:33:54 Processing prompt · 24 new tokens (0 cached)
+23:34:12 Prefill · layer 40/40
+23:34:13 First token after 32 s
+23:34:29 Done · 20 tokens in 34.9 s
+23:34:53 Request · Qwen4 35B · 3 messages
+23:34:53 Processing prompt…
+23:34:53 Processing prompt · 43 new tokens (44 cached)
+23:35:13 Prefill · layer 40/40
+23:35:13 First token after 20 s
+23:36:39 Done · 96 tokens in 105.5 s
+23:36:52 Request · Qwen4 35B · 5 messages
+23:36:52 Processing prompt…
+23:36:52 Processing prompt · 48 new tokens (182 cached)
+23:37:12 Prefill · layer 40/40
+23:37:12 First token after 20 s
+23:38:40 Done · 96 tokens in 108.7 s
