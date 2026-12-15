@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "frustum-loader"
-version = "0.13.0"
+version = "0.14.0"
 description = "Bounded-memory streaming inference for checkpoints far larger than GPU memory"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,11 +22,12 @@ frustum-inspect = "frustum_loader:main"
 frustum-qwen-next = "qwen_next_chat:main"
 frustum-qwen4 = "qwen4_chat:main"
 frustum-replay = "coverage_replay:main"
+frustum-serve = "frustum_serve:main"
 
 [tool.setuptools]
 py-modules = [
     "io_ledger", "os_cache", "spill_tier", "roofline", "coverage_replay",
-    "frustum_runtime", "qwen_next_chat", "qwen4_chat",
+    "frustum_serve", "frustum_runtime", "qwen_next_chat", "qwen4_chat",
     "frustum_loader", "cache_policy", "expert_cache", "placement", "generation",
     "frustum_chat", "streamed_moe", "layers0_3_block", "layer0_block", "block_primitives",
     "expert_correctness", "sparse_rows", "reproducibility", "decode_cache_replay",

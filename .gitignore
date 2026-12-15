@@ -7,3 +7,5 @@ frustum_snapshot.tar
 *.tar
 
 bench_runs/
+build/
+*.egg-info/
