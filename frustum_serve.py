@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                 metrics = svc.model.metrics()
                 fields = ('gpu_hits', 'host_hits', 'disk_reads', 'payload_bytes_read',
                           'gpu_bytes', 'gpu_budget_bytes', 'host_bytes', 'host_budget_bytes',
-                          'host_policy', 'adaptive', 'packed_routes')
+                          'host_policy', 'adaptive', 'packed_routes', 'speculative', 'prefetch_gate')
                 summary = {field: metrics.get(field) for field in fields}
             finally:
                 svc.busy.release()

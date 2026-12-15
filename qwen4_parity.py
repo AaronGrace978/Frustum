@@ -220,6 +220,7 @@ def main():
                   mtp_greedy_identical=with_mtp == without, mtp_drafts=drafts, mtp_accepted=accepted,
                   oracle_identical=with_oracle == without, oracle_accepted=oracle_accepted,
                   gpu_hits=stats['gpu_hits'], host_hits=stats['host_hits'], disk_reads=stats['disk_reads'],
+                  speculative=stats['speculative'], prefetch_gate=stats['prefetch_gate'],
                   evictions=stats['evictions'])
     ok_mtp = with_mtp == without and drafts > 0 and with_oracle == without and oracle_accepted > 0
     if dtype == torch.float32:

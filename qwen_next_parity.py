@@ -136,6 +136,7 @@ def main():
     agree = (got.argmax(-1) == expected.argmax(-1)).float().mean().item()
     report = dict(dtype=args.dtype, positions=len(ids), max_rel_diff_vs_reference=worst, argmax_agreement=agree,
                   gpu_hits=stats['gpu_hits'], host_hits=stats['host_hits'], disk_reads=stats['disk_reads'],
+                  speculative=stats['speculative'], prefetch_gate=stats['prefetch_gate'],
                   evictions=stats['evictions'])
     if dtype == torch.float32:
         ok = worst <= 2e-4 and agree == 1

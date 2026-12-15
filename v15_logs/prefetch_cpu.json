@@ -1,0 +1,157 @@
+{
+  "scope": "Untrained Qwen3-Next CPU fixture. Three modes per seed, identical inputs. No physical SSD or CUDA timing.",
+  "torch": "2.15.0+cpu",
+  "transformers": "5.27.0",
+  "runs": [
+    {
+      "seed": 0,
+      "experts": 64,
+      "steps": 64,
+      "off": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 38821184,
+        "speculative": {
+          "speculative_issued": 0,
+          "speculative_used": 0,
+          "speculative_cancelled": 0,
+          "speculative_wasted": 0,
+          "speculative_wasted_bytes": 0,
+          "speculative_used_bytes": 0
+        },
+        "prefetch_gate": null
+      },
+      "default": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 53886272,
+        "speculative": {
+          "speculative_issued": 1344,
+          "speculative_used": 731,
+          "speculative_cancelled": 0,
+          "speculative_wasted": 613,
+          "speculative_wasted_bytes": 15065088,
+          "speculative_used_bytes": 17965056
+        },
+        "prefetch_gate": null
+      },
+      "gated": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 52583744,
+        "speculative": {
+          "speculative_issued": 1264,
+          "speculative_used": 703,
+          "speculative_cancelled": 1,
+          "speculative_wasted": 560,
+          "speculative_wasted_bytes": 13762560,
+          "speculative_used_bytes": 17276928
+        },
+        "prefetch_gate": {
+          "allowed": 1264,
+          "allowed_hits": 703,
+          "skipped": 80,
+          "skipped_hits": 28
+        }
+      },
+      "identical_logits": true
+    },
+    {
+      "seed": 1,
+      "experts": 64,
+      "steps": 64,
+      "off": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 38821184,
+        "speculative": {
+          "speculative_issued": 0,
+          "speculative_used": 0,
+          "speculative_cancelled": 0,
+          "speculative_wasted": 0,
+          "speculative_wasted_bytes": 0,
+          "speculative_used_bytes": 0
+        },
+        "prefetch_gate": null
+      },
+      "default": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 53542208,
+        "speculative": {
+          "speculative_issued": 1344,
+          "speculative_used": 744,
+          "speculative_cancelled": 1,
+          "speculative_wasted": 599,
+          "speculative_wasted_bytes": 14721024,
+          "speculative_used_bytes": 18284544
+        },
+        "prefetch_gate": null
+      },
+      "gated": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 52190528,
+        "speculative": {
+          "speculative_issued": 1260,
+          "speculative_used": 713,
+          "speculative_cancelled": 3,
+          "speculative_wasted": 544,
+          "speculative_wasted_bytes": 13369344,
+          "speculative_used_bytes": 17522688
+        },
+        "prefetch_gate": {
+          "allowed": 1260,
+          "allowed_hits": 713,
+          "skipped": 84,
+          "skipped_hits": 31
+        }
+      },
+      "identical_logits": true
+    },
+    {
+      "seed": 2,
+      "experts": 64,
+      "steps": 64,
+      "off": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 38821184,
+        "speculative": {
+          "speculative_issued": 0,
+          "speculative_used": 0,
+          "speculative_cancelled": 0,
+          "speculative_wasted": 0,
+          "speculative_wasted_bytes": 0,
+          "speculative_used_bytes": 0
+        },
+        "prefetch_gate": null
+      },
+      "default": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 53861696,
+        "speculative": {
+          "speculative_issued": 1344,
+          "speculative_used": 732,
+          "speculative_cancelled": 0,
+          "speculative_wasted": 612,
+          "speculative_wasted_bytes": 15040512,
+          "speculative_used_bytes": 17989632
+        },
+        "prefetch_gate": null
+      },
+      "gated": {
+        "disk_reads": 1536,
+        "payload_bytes_read": 52337984,
+        "speculative": {
+          "speculative_issued": 1245,
+          "speculative_used": 695,
+          "speculative_cancelled": 0,
+          "speculative_wasted": 550,
+          "speculative_wasted_bytes": 13516800,
+          "speculative_used_bytes": 17080320
+        },
+        "prefetch_gate": {
+          "allowed": 1245,
+          "allowed_hits": 695,
+          "skipped": 99,
+          "skipped_hits": 37
+        }
+      },
+      "identical_logits": true
+    }
+  ]
+}

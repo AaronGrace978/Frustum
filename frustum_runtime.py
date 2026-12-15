@@ -18,7 +18,7 @@
    reply and restored when a later prompt extends it, e.g. after Stop or a model switch.
    FRUSTUM_SAVED_CHATS (default 0, positive values enable). State lives in FRUSTUM_STATE_DIR (default ~/.frustum).
 """
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 import hashlib
 import json
 import os
@@ -127,6 +127,58 @@ class Sampler:
         return int(torch.multinomial(probs, 1, generator=self.generator))
 
 
+class PrefetchGate:
+    """Learn precision for each (destination layer, router rank) on cold keys.
+
+    Keep scoring skipped predictions against actual routing. This lets a
+    previously poor rank recover without trial reads or extra GPU work.
+    """
+    window = 8
+    warmup = 4
+
+    def __init__(self):
+        self.history = {}
+        self.pending = None
+        self.counts = Counter()
+
+    def select(self, layer, guesses, store, fp8):
+        candidates = []
+        selected = []
+        for rank, expert in enumerate(guesses):
+            key = (layer, expert)
+            if store.resident(key) or (fp8 is not None and key in fp8):
+                continue
+            history = self.history.get((layer, rank), ())
+            # A one-sided Wilson upper bound below 1/2 is equivalent to
+            # misses - hits > z * sqrt(n). Treat this as a heuristic:
+            # neighboring token decisions are correlated.
+            n = len(history)
+            allow = n < self.warmup or n - 2 * sum(history) <= 1.645 * n ** 0.5
+            if allow:
+                selected.append(key)
+            candidates.append((key, rank, allow))
+        self.pending = layer, candidates
+        return selected
+
+    def observe(self, layer, keys):
+        pending, self.pending = self.pending, None
+        if pending is None or pending[0] != layer:
+            return
+        actual = set(keys)
+        for key, rank, allowed in pending[1]:
+            hit = key in actual
+            index = layer, rank
+            if index not in self.history:
+                self.history[index] = deque(maxlen=self.window)
+            self.history[index].append(hit)
+            self.counts['allowed' if allowed else 'skipped'] += 1
+            if hit:
+                self.counts['allowed_hits' if allowed else 'skipped_hits'] += 1
+
+    def stats(self):
+        return {k: self.counts[k] for k in ('allowed', 'allowed_hits', 'skipped', 'skipped_hits')}
+
+
 # ---- 2, 3, 5, 6: expert runtime and saved state, mixed into the engines ----
 class ExpertRuntime:
     """Needs: self.store, self.catalog, self.device, self.n_layers, self.top_k, self.tokens, reset(),
@@ -137,6 +189,8 @@ class ExpertRuntime:
         self.usage = Counter()
         self.packed_routes = flag('FRUSTUM_PACKED_ROUTES', False)
         self.next_prefetch = flag('FRUSTUM_NEXT_PREFETCH', True)
+        self.prefetch_gate = (PrefetchGate() if self.next_prefetch and
+                              flag('FRUSTUM_PREFETCH_GATE', False) else None)
         self.fp8 = None
         self.fp8_hits = self.fp8_misses = 0
         if flag('FRUSTUM_EXPERT_FP8', False) and FP8 is not None and self.device.type == 'cuda':
@@ -195,13 +249,22 @@ class ExpertRuntime:
         keys = [(layer, e) for e in sorted(set(selected))]
         store = self.store
         store.begin_layer(keys)
-        store.prefetch(keys)
+        # An FP8 hit bypasses store.get, so a queued full-precision copy
+        # would have no consumer. A later eviction still falls back to get.
+        store.prefetch(keys if self.fp8 is None else [k for k in keys if k not in self.fp8])
         if self.next_prefetch and x.shape[0] == 1:
             store.discard_pending(keep=keys)  # last layer's wrong guesses
+            if self.prefetch_gate is not None:
+                self.prefetch_gate.observe(layer, keys)
             following = self.router_weight(layer + 1)
             if following is not None:
                 guess = F.linear(x, following).topk(self.top_k, dim=-1).indices.flatten().tolist()
-                store.prefetch([(layer + 1, e) for e in guess], speculative=True)
+                if self.prefetch_gate is None:
+                    predicted = [(layer + 1, e) for e in guess
+                                 if self.fp8 is None or (layer + 1, e) not in self.fp8]
+                else:
+                    predicted = self.prefetch_gate.select(layer + 1, guess, store, self.fp8)
+                store.prefetch(predicted, speculative=True)
         keys.sort(key=lambda key: 0 if (self.fp8 and key in self.fp8) or key in store.cache else
                   1 if key in store.ram else 2)
         result = torch.zeros_like(x, dtype=torch.float32)
@@ -242,6 +305,7 @@ class ExpertRuntime:
         totals = self.store.ledger.totals() if hasattr(self.store, 'ledger') else {}
         return dict(packed_routes=self.packed_routes, fp8=self.fp8 is not None, fp8_hits=self.fp8_hits, fp8_misses=self.fp8_misses,
                     fp8_experts=len(self.fp8) if self.fp8 is not None else 0, next_prefetch=self.next_prefetch,
+                    prefetch_gate=self.prefetch_gate.stats() if self.prefetch_gate is not None else None,
                     speculative={k: v for k, v in totals.items() if k.startswith('speculative')})
 
     # -- 5. hot experts --

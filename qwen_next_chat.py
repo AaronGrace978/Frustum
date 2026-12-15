@@ -318,6 +318,7 @@ def main():
     evidence = dict(prompt=args.prompt, reply=tok.decode(output), token_ids=output,
                     first_token_seconds=timings[0], decode_seconds=timings[1:],
                     gpu_hits=stats['gpu_hits'], host_hits=stats['host_hits'], disk_reads=stats['disk_reads'],
+                    speculative=stats['speculative'], prefetch_gate=stats['prefetch_gate'],
                     payload_bytes_read=stats['payload_bytes_read'], dense_GiB=model.dense_bytes / GIB,
                     expert_gpu_GiB=model.expert_bytes / GIB, host_GiB=host / GIB,
                     peak_reserved_GiB=torch.cuda.max_memory_reserved() / GIB)

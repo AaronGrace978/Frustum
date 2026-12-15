@@ -17,7 +17,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 MODES = {'default': ('0', '0'), 'coverage': ('1', '0'), 'packed': ('0', '1'), 'both': ('1', '1'),
-         'adaptive': ('0', '0')}
+         'adaptive': ('0', '0'), 'off': ('0', '0'), 'gated': ('0', '0')}
 
 
 def command(engine, model, tokens, output):
@@ -29,9 +29,11 @@ def command(engine, model, tokens, output):
             '--model', str(model), '--tokens', str(tokens), '--out', str(output)]
 
 
-def plan(engine, runs, adaptive=False):
+def plan(engine, runs, adaptive=False, prefetch=False):
     modes = ['default', 'coverage']
-    if adaptive:
+    if prefetch:
+        modes = ['default', 'off', 'gated']
+    elif adaptive:
         modes.append('adaptive')
     elif engine != 'deepseek':
         modes.extend(['packed', 'both'])
@@ -50,10 +52,14 @@ def extract(data, mode, repetition):
         valid = cache.get('adaptive') is not None and cache['host_policy'] in ('lru', 'coverage')
     else:
         valid = cache.get('adaptive') is None and cache['host_policy'] == expected
+    if 'next_prefetch' in data:
+        valid &= data['next_prefetch'] == (mode != 'off')
+        valid &= (data.get('prefetch_gate') is not None) == (mode == 'gated')
     if not valid or bool(data.get('packed_routes')) != (MODES[mode][1] == '1'):
         raise ValueError(f'{mode} switches did not take effect')
     return dict(mode=mode, repetition=repetition, token_ids=data['token_ids'],
                 host_policy=cache['host_policy'], adaptive=cache.get('adaptive'),
+                speculation=data.get('speculative'), prefetch_gate=data.get('prefetch_gate'),
                 first_s=timing['first_token_seconds'],
                 decode_s=timing.get('mean_decode_seconds', timing.get('decode_seconds_per_token')),
                 reads=cache['disk_reads'], expert_bytes=cache['payload_bytes_read'],
@@ -74,6 +80,10 @@ def summarize(rows):
             values = [r[field] for r in group]
             stats[field] = median(values) if None not in values else None
         stats['runs'] = len(group)
+        if all(r.get('speculation') for r in group):
+            for field in ('issued', 'used', 'wasted', 'cancelled', 'wasted_bytes'):
+                name = 'speculative_' + field
+                stats[name] = median(r['speculation'][name] for r in group)
         if mode == 'adaptive':
             stats['windows'] = sum(r['adaptive']['windows'] for r in group)
             stats['switches'] = sum(r['adaptive']['switches'] for r in group)
@@ -94,10 +104,15 @@ def main():
     parser.add_argument('--runs', type=int, default=4)
     parser.add_argument('--tokens', type=int, default=48)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--adaptive', action='store_true',
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--prefetch', action='store_true',
+                       help='Compare Qwen prefetch on, off and rank-gated with RAM LRU')
+    group.add_argument('--adaptive', action='store_true',
                         help='Compare LRU, coverage and adaptive RAM with packed routes off')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
+    if args.prefetch and args.engine == 'deepseek':
+        parser.error('--prefetch applies to Qwen engines only')
     if args.runs < 1 or args.tokens < 2:
         parser.error('Need at least one repetition and two tokens')
     model = args.model.resolve()
@@ -107,7 +122,7 @@ def main():
             parser.error('Model directory is missing')
         folder.mkdir(parents=True, exist_ok=False)
     rows = []
-    for i, mode in plan(args.engine, args.runs, args.adaptive):
+    for i, mode in plan(args.engine, args.runs, args.adaptive, args.prefetch):
         coverage, packed = MODES[mode]
         output = folder / f'{i}_{mode}.json'
         cmd = command(args.engine, model, args.tokens, output)
@@ -115,6 +130,8 @@ def main():
         if args.dry_run:
             continue
         env = dict(os.environ, FRUSTUM_ADAPTIVE='1' if mode == 'adaptive' else '0',
+                   FRUSTUM_NEXT_PREFETCH='0' if mode == 'off' else '1',
+                   FRUSTUM_PREFETCH_GATE='1' if mode == 'gated' else '0',
                    FRUSTUM_COVERAGE=coverage, FRUSTUM_PACKED_ROUTES=packed,
                    FRUSTUM_SAVED_CHATS='0', FRUSTUM_WARM_GIB='0', FRUSTUM_SAVE_HOT='0',
                    FRUSTUM_EXPERT_FP8='0', FRUSTUM_QWEN4_MTP='0', PYTHONUTF8='1')

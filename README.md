@@ -2,6 +2,8 @@
 
 Streaming inference for checkpoints far larger than GPU memory. The reference target is DeepSeek-V4.1-Flash (about 510 GB on disk) on one 16 GB GPU, read from an external SSD.
 
+**v0.15** adds [adaptive next-layer prefetch for Qwen](CHANGES_v0.15.md). The optional gate learns which predictions to skip. Three 64-step runs on tiny untrained CPU checkpoints reduced wasted speculative reads by 9.3% and total reader bytes by 2.6% versus default prefetch. All logits matched. GPU latency is unverified, so the gate defaults off.
+
 **v0.14** adds [a local Qwen chat API and adaptive RAM caching](CHANGES_v0.14.md). Connect an OpenAI Python client to `http://127.0.0.1:8765/v1` for text chat and streaming. The server requires a local bearer key. The experimental cache compares two policies on live requests without loading extra weights. GPU speed remains unverified.
 
 **v0.13** adds a checkpoint-free routing replay tool, an experimental RAM policy that accounts for copies already on the GPU, and a repaired Python package. Qwen chat snapshots now require opt-in. [Read the measurements, tradeoffs and upgrade notes](CHANGES_v0.13.md).
