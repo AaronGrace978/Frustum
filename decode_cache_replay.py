@@ -44,7 +44,7 @@ def main():
     parser.add_argument('--model', type=Path, default=Path(default_model_root()))
     parser.add_argument('--gpu-mib', type=int, nargs='+', default=[256, 2048, 3400, 6144])
     parser.add_argument('--host-gib', type=float, nargs='+', default=[0, 8])
-    parser.add_argument('--host-policy', nargs='+', choices=('lru', 'lfu', 'coverage'), default=['lru'])
+    parser.add_argument('--host-policy', nargs='+', choices=('lru', 'lfu', 'coverage', 'adaptive'), default=['lru'])
     parser.add_argument('--summary', action='store_true', help='Omit the per-pass records')
     parser.add_argument('--pin-shared', action='store_true', help='Treat shared experts as never evicted')
     args = parser.parse_args()

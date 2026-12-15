@@ -57,7 +57,7 @@ from dataclasses import dataclass
 import os
 import time
 
-from cache_policy import CoverageTier, Frequency, Tier
+from cache_policy import AdaptiveHost, Frequency, Tier, host_tier
 from frustum_loader import RangeReader
 from io_ledger import IOLedger
 
@@ -101,10 +101,13 @@ class TieredExpertCache:
         self.frequency = Frequency(half_life)
         self.pinned = pinned or (lambda key: False)
         self.gpu = Tier(gpu_bytes, gpu_policy, self.pinned)
-        if host_policy == 'lru' and _flag('FRUSTUM_COVERAGE', False):
-            host_policy = 'coverage'
-        self.host = (CoverageTier(host_bytes, self.gpu) if host_policy == 'coverage'
-                     else Tier(host_bytes, host_policy))
+        if host_policy == 'lru':
+            if _flag('FRUSTUM_ADAPTIVE', False):
+                host_policy = 'adaptive'
+            elif _flag('FRUSTUM_COVERAGE', False):
+                host_policy = 'coverage'
+        self.adaptive = AdaptiveHost(self.gpu) if host_policy == 'adaptive' else None
+        self.host = host_tier(host_bytes, 'lru' if self.adaptive else host_policy, self.gpu)
         self.cache = {}    # key -> Entry on the compute device
         self.ram = {}      # key -> list of CPU uint8 tensors
         self.pending = {}  # key -> Future[list of buffers]
@@ -219,6 +222,8 @@ class TieredExpertCache:
         """Call once per pass over the layers (one prefill or one decode step)."""
         self.frequency.tick()
         self._guard_ram()
+        if self.adaptive:
+            self.host = self.adaptive.begin_pass(self.host)
 
     def begin_layer(self, keys):
         """Declare the experts the layer in progress will use; they are not evicted until the
@@ -326,6 +331,8 @@ class TieredExpertCache:
         size = self.size(key)
         if size > self.gpu.budget:
             raise RuntimeError('One expert exceeds cache budget')
+        if self.adaptive:
+            self.adaptive.observe(self.host, key, size, self.frequency, self.layer_keys)
         staged = None
         tensors = self.ram.get(key)
         if tensors is not None:
@@ -416,6 +423,7 @@ class TieredExpertCache:
                     upload_seconds=self.upload_seconds, upload_bytes=self.upload_bytes,
                     gpu_bytes=self.gpu.used, gpu_budget_bytes=self.gpu.budget, gpu_policy=self.gpu.policy,
                     host_bytes=self.host.used, host_budget_bytes=self.host.budget, host_policy=self.host.policy,
+                    adaptive=self.adaptive.stats() if self.adaptive else None,
                     host_shrinks=self.host_shrinks, coalesced_reads=self.coalesce,
                     layer_protection=self.protect_layer, io=self.ledger.snapshot(),
                     spill_hits=self.spill_hits, spill=self.spill.stats() if self.spill is not None else None,

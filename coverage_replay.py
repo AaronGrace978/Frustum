@@ -80,13 +80,15 @@ def compare(steps, gpu, host, gpu_policy='lru'):
     sizes = dict.fromkeys(requests, 1)
     floor = minimum_reads(requests, gpu + host)
     rows = {}
-    for policy in ('lru', 'lfu', 'coverage'):
+    for policy in ('lru', 'lfu', 'coverage', 'adaptive'):
         result = simulate(steps, sizes, gpu, host, gpu_policy, host_policy=policy,
                           group=lambda key: key[0])
         reads = sum(r['disk_reads'] for r in result)
         rows[policy] = dict(reads=reads, rereads=reads - len(sizes),
                             above_floor=reads - floor, uploads=len(requests) - sum(
                                 r['gpu_hits'] for r in result))
+        if policy == 'adaptive':
+            rows[policy].update(final_policy=result[-1]['active_policy'], **result[-1]['adaptive'])
     return dict(passes=len(steps), requests=len(requests), compulsory=len(sizes),
                 pooled_min_reads=floor, gpu_slots=gpu, host_slots=host,
                 gpu_policy=gpu_policy, ram_policies=rows)

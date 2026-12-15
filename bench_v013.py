@@ -16,7 +16,8 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-MODES = {'default': ('0', '0'), 'coverage': ('1', '0'), 'packed': ('0', '1'), 'both': ('1', '1')}
+MODES = {'default': ('0', '0'), 'coverage': ('1', '0'), 'packed': ('0', '1'), 'both': ('1', '1'),
+         'adaptive': ('0', '0')}
 
 
 def command(engine, model, tokens, output):
@@ -28,8 +29,12 @@ def command(engine, model, tokens, output):
             '--model', str(model), '--tokens', str(tokens), '--out', str(output)]
 
 
-def plan(engine, runs):
-    modes = list(MODES)[:2] if engine == 'deepseek' else list(MODES)
+def plan(engine, runs, adaptive=False):
+    modes = ['default', 'coverage']
+    if adaptive:
+        modes.append('adaptive')
+    elif engine != 'deepseek':
+        modes.extend(['packed', 'both'])
     for i in range(runs):
         # Rotate first position. Each mode runs in every position over a full cycle.
         start = i % len(modes)
@@ -41,9 +46,14 @@ def extract(data, mode, repetition):
     cache = data.get('expert_cache', data)
     timing = data.get('summary', data)
     expected = 'coverage' if MODES[mode][0] == '1' else 'lru'
-    if cache['host_policy'] != expected or bool(data.get('packed_routes')) != (MODES[mode][1] == '1'):
+    if mode == 'adaptive':
+        valid = cache.get('adaptive') is not None and cache['host_policy'] in ('lru', 'coverage')
+    else:
+        valid = cache.get('adaptive') is None and cache['host_policy'] == expected
+    if not valid or bool(data.get('packed_routes')) != (MODES[mode][1] == '1'):
         raise ValueError(f'{mode} switches did not take effect')
     return dict(mode=mode, repetition=repetition, token_ids=data['token_ids'],
+                host_policy=cache['host_policy'], adaptive=cache.get('adaptive'),
                 first_s=timing['first_token_seconds'],
                 decode_s=timing.get('mean_decode_seconds', timing.get('decode_seconds_per_token')),
                 reads=cache['disk_reads'], expert_bytes=cache['payload_bytes_read'],
@@ -64,6 +74,9 @@ def summarize(rows):
             values = [r[field] for r in group]
             stats[field] = median(values) if None not in values else None
         stats['runs'] = len(group)
+        if mode == 'adaptive':
+            stats['windows'] = sum(r['adaptive']['windows'] for r in group)
+            stats['switches'] = sum(r['adaptive']['switches'] for r in group)
         stats['paired_decode_reduction_pct'] = None
         if identical and all(r['decode_s'] and baseline[r['repetition']]['decode_s'] for r in group):
             stats['paired_decode_reduction_pct'] = round(median(
@@ -81,6 +94,8 @@ def main():
     parser.add_argument('--runs', type=int, default=4)
     parser.add_argument('--tokens', type=int, default=48)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--adaptive', action='store_true',
+                        help='Compare LRU, coverage and adaptive RAM with packed routes off')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     if args.runs < 1 or args.tokens < 2:
@@ -92,14 +107,15 @@ def main():
             parser.error('Model directory is missing')
         folder.mkdir(parents=True, exist_ok=False)
     rows = []
-    for i, mode in plan(args.engine, args.runs):
+    for i, mode in plan(args.engine, args.runs, args.adaptive):
         coverage, packed = MODES[mode]
         output = folder / f'{i}_{mode}.json'
         cmd = command(args.engine, model, args.tokens, output)
         print(f'{i + 1}/{args.runs} {mode} -> {output}', flush=True)
         if args.dry_run:
             continue
-        env = dict(os.environ, FRUSTUM_COVERAGE=coverage, FRUSTUM_PACKED_ROUTES=packed,
+        env = dict(os.environ, FRUSTUM_ADAPTIVE='1' if mode == 'adaptive' else '0',
+                   FRUSTUM_COVERAGE=coverage, FRUSTUM_PACKED_ROUTES=packed,
                    FRUSTUM_SAVED_CHATS='0', FRUSTUM_WARM_GIB='0', FRUSTUM_SAVE_HOT='0',
                    FRUSTUM_EXPERT_FP8='0', FRUSTUM_QWEN4_MTP='0', PYTHONUTF8='1')
         with output.with_suffix('.log').open('x', encoding='utf-8') as log:
