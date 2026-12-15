@@ -44,7 +44,7 @@ def main():
     parser.add_argument('--model', type=Path, default=Path(default_model_root()))
     parser.add_argument('--gpu-mib', type=int, nargs='+', default=[256, 2048, 3400, 6144])
     parser.add_argument('--host-gib', type=float, nargs='+', default=[0, 8])
-    parser.add_argument('--host-policy', nargs='+', choices=('lru', 'lfu'), default=['lru'])
+    parser.add_argument('--host-policy', nargs='+', choices=('lru', 'lfu', 'coverage'), default=['lru'])
     parser.add_argument('--summary', action='store_true', help='Omit the per-pass records')
     parser.add_argument('--pin-shared', action='store_true', help='Treat shared experts as never evicted')
     args = parser.parse_args()
@@ -84,7 +84,7 @@ def main():
         for row in table:
             row.pop('per_pass', None)
     print(json.dumps({
-        'scope': 'Demand-order replay from a cold start; host tier is LRU. An estimate, not a latency measurement.',
+        'scope': 'Demand-order replay from a cold start; see host_policy for each run. An estimate, not a latency measurement.',
         'passes': len(passes),
         'working_set_bytes': [sum(size for _, size in step) for step in passes],
         'fraction_of_requests_repeated_from_previous_pass': [round(value, 3) for value in repeats],

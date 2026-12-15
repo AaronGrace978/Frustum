@@ -13,6 +13,7 @@ failure mode. Run `python decode_cache_replay.py` on a recorded profile to
 compare both on real routing before trusting either.
 """
 from collections import OrderedDict
+import heapq
 import math
 
 
@@ -95,6 +96,9 @@ class Tier:
     def remove(self, key):
         self.used -= self.order.pop(key)
 
+    def score(self, frequency, key, incoming=False):
+        return frequency.rank(key)
+
     def victim(self, frequency, protected=()):
         if self.policy == 'lru':
             for key in self.order:
@@ -105,7 +109,7 @@ class Tier:
         for key in reversed(self.order):
             if key in protected or self.pinned(key):
                 continue
-            rank = frequency.rank(key)
+            rank = self.score(frequency, key)
             if rank < best_rank:
                 best, best_rank = key, rank
         return best
@@ -134,13 +138,13 @@ class Tier:
         if size > self.budget or key in self.order:
             return None
         evicted, freed = [], 0
-        rank = frequency.rank(key)
+        rank = self.score(frequency, key, incoming=True)
         skip = set(protected)
         while self.used - freed + size > self.budget:
             victim = self.victim(frequency, skip)
             if victim is None:
                 return None
-            if self.policy == 'lfu' and frequency.rank(victim) > rank:
+            if self.policy != 'lru' and self.score(frequency, victim) > rank:
                 return None
             skip.add(victim)
             evicted.append(victim)
@@ -148,6 +152,76 @@ class Tier:
         for victim in evicted:
             self.remove(victim)
         return evicted
+
+
+class CoverageTier(Tier):
+    """RAM admission by marginal value given the live GPU set.
+
+    A copy already on the GPU is insurance against a later GPU eviction.
+    Discount its score by one half (one bit in log space). Charge the same
+    discount to the incoming key: get() will upload it immediately. Never
+    copy weights back from the GPU. Break ties in reverse access order.
+    """
+    def __init__(self, budget, gpu):
+        super().__init__(budget, 'lfu')
+        self.policy = 'coverage'
+        self.gpu = gpu
+        self._heap = []
+        self._stamp = {}
+        self._serial = 0
+        self._pending = set()
+
+    def _promote(self, key):
+        # Every host hit or insertion precedes a GPU upload. This is the
+        # only transition that can lower a score. Frequency ranks only
+        # increase, and losing the GPU copy increases the score too.
+        self._serial += 1
+        self._stamp[key] = -self._serial
+        self._pending.add(key)
+
+    def add(self, key, size):
+        super().add(key, size)
+        self._promote(key)
+
+    def touch(self, key):
+        super().touch(key)
+        self._promote(key)
+
+    def remove(self, key):
+        super().remove(key)
+        del self._stamp[key]
+        self._pending.discard(key)
+
+    def victim(self, frequency, protected=()):
+        # Lazy lower bounds. Refresh stale minima until the smallest
+        # unprotected entry is exact. Negative timestamps give MRU ties.
+        heap = self._heap
+        if len(heap) > 2 * len(self.order) + 64:
+            heap.clear()
+            self._pending.update(self.order)
+        for key in self._pending:
+            heapq.heappush(heap, (self.score(frequency, key, incoming=True), self._stamp[key], key))
+        self._pending.clear()
+        held = []
+        try:
+            while heap:
+                bound, stamp, key = heap[0]
+                if self._stamp.get(key) != stamp:
+                    heapq.heappop(heap)
+                elif key in protected:
+                    held.append(heapq.heappop(heap))
+                else:
+                    actual = self.score(frequency, key)
+                    if actual == bound:
+                        return key
+                    heapq.heapreplace(heap, (actual, stamp, key))
+            return None
+        finally:
+            for item in held:
+                heapq.heappush(heap, item)
+
+    def score(self, frequency, key, incoming=False):
+        return frequency.rank(key) - int(incoming or key in self.gpu)
 
 
 def simulate(steps, sizes, gpu_bytes, host_bytes=0, policy='lfu', half_life=8, pinned=None,
@@ -168,7 +242,7 @@ def simulate(steps, sizes, gpu_bytes, host_bytes=0, policy='lfu', half_life=8, p
     seen = set()
     frequency = Frequency(half_life)
     gpu = Tier(gpu_bytes, policy, pinned)
-    host = Tier(host_bytes, host_policy)
+    host = CoverageTier(host_bytes, gpu) if host_policy == 'coverage' else Tier(host_bytes, host_policy)
     results = []
     for step in steps:
         frequency.tick()

@@ -16,7 +16,7 @@
    Qwen3-Next it cost 6.3 s of loading to save about 1 s of first-token time.
 6. Saved conversations: the engine state (token ids, KV, conv and recurrent state) is saved after a
    reply and restored when a later prompt extends it, e.g. after Stop or a model switch.
-   FRUSTUM_SAVED_CHATS (default 6, 0 disables). State lives in FRUSTUM_STATE_DIR (default ~/.frustum).
+   FRUSTUM_SAVED_CHATS (default 0, positive values enable). State lives in FRUSTUM_STATE_DIR (default ~/.frustum).
 """
 from collections import Counter, OrderedDict
 import hashlib
@@ -143,7 +143,7 @@ class ExpertRuntime:
             self.fp8 = OrderedDict()
             self.fp8_budget, self.fp8_used = max(0, expert_bytes - staging), 0
             self.store.gpu.budget = staging
-        self.saved_limit = int(os.environ.get('FRUSTUM_SAVED_CHATS', '6') or 0)
+        self.saved_limit = int(os.environ.get('FRUSTUM_SAVED_CHATS', '0') or 0)
 
     # -- experts --
     def router_weight(self, layer):
@@ -223,7 +223,7 @@ class ExpertRuntime:
         return path
 
     def save_hot(self):
-        if not self.usage:
+        if not self.usage or not flag('FRUSTUM_SAVE_HOT', bool(float(os.environ.get('FRUSTUM_WARM_GIB') or 0))):
             return
         path = self._model_dir() / 'hot_experts.json'
         try:

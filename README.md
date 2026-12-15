@@ -2,9 +2,17 @@
 
 Streaming inference for checkpoints far larger than GPU memory. The reference target is DeepSeek-V4.1-Flash (about 510 GB on disk) on one 16 GB GPU, read from an external SSD.
 
-Current code: v0.10 (bit-identical fused activation kernel and fewer GPU synchronisations: about 2-4% faster decode; research notes and roadmap in the whitepaper). Measured on an RTX 5060 Ti with the checkpoint on a USB SSD: DeepSeek decode **5.69 → 4.06 s/token** (v0.8, unbuffered reads), and follow-up turns start replying up to **51% sooner** (v0.9, batched follow-up prompts). See below. Live v0.5.1 benchmarks from a first test session are further down. The numbers under "History and recorded evidence" were measured with v0.4. Run the verification and benchmark steps below to get current numbers for your machine.
+**v0.13** adds a checkpoint-free routing replay tool, an experimental RAM policy that accounts for copies already on the GPU, and a repaired Python package. Qwen chat snapshots now require opt-in. [Read the measurements, tradeoffs and upgrade notes](CHANGES_v0.13.md).
 
-**Whitepaper:** [`whitepaper/Frustum_loader_Whitepaper_v0.11.0.pdf`](whitepaper/Frustum_loader_Whitepaper_v0.11.0.pdf) documents the design, the v0.5.1 live benchmarks, v0.7's I/O/roofline tooling and the v0.8 and v0.9 measured results. Details and evidence: [`CHANGES_v0.10.md`](CHANGES_v0.10.md) and `v10_logs/`; [`CHANGES_v0.9.md`](CHANGES_v0.9.md) and `v09_logs/`; [`CHANGES_v0.8.md`](CHANGES_v0.8.md) and `v08_logs/`; [`CHANGES_v0.7.md`](CHANGES_v0.7.md) and `v07_logs/`. Rebuild the current whitepaper with `python whitepaper/build_whitepaper.py`. Earlier editions are in `whitepaper/archive/`.
+Try it without a checkpoint from the repository root:
+
+    python coverage_replay.py --trace decode_profile_results.json --gpu 96 --host 128
+
+On the two-pass trace at these simulated capacities, repeat reads fall from 119 to 56. At 128 GPU and 256 RAM slots, LRU wins. The new policy is off by default. GPU throughput has not been measured for v0.13.
+
+Earlier measurements: Measured on an RTX 5060 Ti with the checkpoint on a USB SSD: DeepSeek decode **5.69 → 4.06 s/token** (v0.8, unbuffered reads), and follow-up turns start replying up to **51% sooner** (v0.9, batched follow-up prompts). See below. Live v0.5.1 benchmarks from a first test session are further down. The numbers under "History and recorded evidence" were measured with v0.4. Run the verification and benchmark steps below to get current numbers for your machine.
+
+**Whitepaper:** [`whitepaper/Frustum_loader_Whitepaper_v0.12.0.pdf`](whitepaper/Frustum_loader_Whitepaper_v0.12.0.pdf) documents the design, the v0.5.1 live benchmarks, v0.7's I/O/roofline tooling and the v0.8 and v0.9 measured results. Details and evidence: [`CHANGES_v0.10.md`](CHANGES_v0.10.md) and `v10_logs/`; [`CHANGES_v0.9.md`](CHANGES_v0.9.md) and `v09_logs/`; [`CHANGES_v0.8.md`](CHANGES_v0.8.md) and `v08_logs/`; [`CHANGES_v0.7.md`](CHANGES_v0.7.md) and `v07_logs/`. Rebuild the current whitepaper with `python whitepaper/build_whitepaper.py`. Earlier editions are in `whitepaper/archive/`.
 
 ## Quick start
 
@@ -17,7 +25,7 @@ The launchers look for Python in this order: `FRUSTUM_PYTHON`, `.venv\Scripts\py
 
     py -3.13 -m venv .venv
     .venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cu128
-    .venv\Scripts\pip install -r requirements.txt
+    .venv\Scripts\pip install ".[gguf]"
 
 The model folder defaults to the parent of this folder. Set `FRUSTUM_MODEL` or pass `--model` to point elsewhere. Weights and the CUDA environment are not bundled.
 
@@ -37,7 +45,7 @@ The model folder defaults to the parent of this folder. Set `FRUSTUM_MODEL` or p
 
 **Qwen4-35B-A3B** ([`qwen4_chat.py`](qwen4_chat.py)): a third architecture on the same expert cache, with hyper-connections (4 residual streams), a 38 GB hashed n-gram table read row by row from the drive, fused experts streamed per expert, and an optional MTP draft head (`FRUSTUM_QWEN4_MTP=1`) that checks [token, draft] in one pass, keeps the draft only when the model's own sampled token equals it, and rolls back otherwise. Context is capped at 2,048 tokens, where the QSA indexer is exactly causal attention. [`qwen4_parity.py`](qwen4_parity.py) checks it (and the MTP head) against transformers 5.27; float32 logits agree to 6e-6 of scale. **First live run** (ActivatePrime 0.1.8, 114 GB checkpoint on the T7): 96 tokens in 105.5 s (1.11 tokens/s), follow-ups start replying after 20 s ([`v12_logs/qwen4_first_live_run.txt`](v12_logs/qwen4_first_live_run.txt)).
 
-**Shared Qwen runtime** ([`frustum_runtime.py`](frustum_runtime.py)): chunked Gated DeltaNet for prompts, next-layer expert prefetch in decode (`FRUSTUM_NEXT_PREFETCH`, on), temperature/top-k/top-p sampling, saved conversations restored after Stop or a model switch (`FRUSTUM_SAVED_CHATS`, 6), and two opt-in features that measured slower here: an FP8 expert tier (`FRUSTUM_EXPERT_FP8=1`) and hot-expert warm start (`FRUSTUM_WARM_GIB`). State lives in `~/.frustum` (`FRUSTUM_STATE_DIR`).
+**Shared Qwen runtime** ([`frustum_runtime.py`](frustum_runtime.py)): chunked Gated DeltaNet for prompts, next-layer expert prefetch in decode (`FRUSTUM_NEXT_PREFETCH`, on), temperature/top-k/top-p sampling, saved conversations restored after Stop or a model switch (`FRUSTUM_SAVED_CHATS`, 6 in v0.12, disabled by default since v0.13), and two opt-in features that measured slower here: an FP8 expert tier (`FRUSTUM_EXPERT_FP8=1`) and hot-expert warm start (`FRUSTUM_WARM_GIB`). State lives in `~/.frustum` (`FRUSTUM_STATE_DIR`).
 
 On Qwen3-Next 80B from the T7, decode goes from 2.01 to 1.66 s/token (17% faster) and the first token from 77.6 to 72.3 s, with the same 24 token ids in every configuration ([`bench_v012.py`](bench_v012.py), [`v12_logs/`](v12_logs/)). See [`CHANGES_v0.12.md`](CHANGES_v0.12.md) and whitepaper Section 21.
 

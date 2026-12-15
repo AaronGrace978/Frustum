@@ -33,6 +33,7 @@ import torch.nn.functional as F
 from expert_cache import TieredExpertCache
 from frustum_loader import Catalog, TensorRange
 from frustum_runtime import ExpertRuntime, gated_delta
+from placement import available_ram
 
 GIB = 2**30
 DTYPES = {'BF16': torch.bfloat16, 'F16': torch.float16, 'F32': torch.float32}
@@ -44,14 +45,9 @@ def qwen_prompt(messages):
     return ''.join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages) + '<|im_start|>assistant\n'
 
 
-def available_ram():
-    from glm_chat import available_ram as probe
-    return probe()
-
-
 def auto_host_bytes(reserve=6 * GIB, cap=16 * GIB):
     """85% of the RAM left after a reserve for the OS and other programs, up to cap."""
-    return int(min(cap, max(0, available_ram() - reserve) * 0.85))
+    return int(min(cap, max(0, (available_ram() or 0) - reserve) * 0.85))
 
 
 class QwenNext(ExpertRuntime):

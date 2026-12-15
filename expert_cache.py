@@ -57,7 +57,7 @@ from dataclasses import dataclass
 import os
 import time
 
-from cache_policy import Frequency, Tier
+from cache_policy import CoverageTier, Frequency, Tier
 from frustum_loader import RangeReader
 from io_ledger import IOLedger
 
@@ -101,7 +101,10 @@ class TieredExpertCache:
         self.frequency = Frequency(half_life)
         self.pinned = pinned or (lambda key: False)
         self.gpu = Tier(gpu_bytes, gpu_policy, self.pinned)
-        self.host = Tier(host_bytes, host_policy)
+        if host_policy == 'lru' and _flag('FRUSTUM_COVERAGE', False):
+            host_policy = 'coverage'
+        self.host = (CoverageTier(host_bytes, self.gpu) if host_policy == 'coverage'
+                     else Tier(host_bytes, host_policy))
         self.cache = {}    # key -> Entry on the compute device
         self.ram = {}      # key -> list of CPU uint8 tensors
         self.pending = {}  # key -> Future[list of buffers]
