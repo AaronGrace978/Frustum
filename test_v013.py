@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import torch
 
-from bench_v013 import MODES, extract, plan, summarize
+from bench_v013 import extract, plan, summarize
 from frustum_runtime import ExpertRuntime
 
 
@@ -49,7 +49,8 @@ class RouteTests(unittest.TestCase):
 class BenchmarkTests(unittest.TestCase):
     def test_balanced_order(self):
         self.assertEqual(len(list(plan('deepseek', 4))), 8)
-        self.assertEqual([mode for _, mode in list(plan('qwen4', 4))[::4]], list(MODES))
+        self.assertEqual([mode for _, mode in list(plan('qwen4', 4))[::4]],
+                         ['default', 'coverage', 'packed', 'both'])
 
     def test_reports(self):
         cache = dict(host_policy='lru', disk_reads=10, payload_bytes_read=100,
