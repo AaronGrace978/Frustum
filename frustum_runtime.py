@@ -135,6 +135,7 @@ class ExpertRuntime:
 
     def setup_runtime(self, one_expert, expert_bytes):
         self.usage = Counter()
+        self.packed_routes = flag('FRUSTUM_PACKED_ROUTES', False)
         self.next_prefetch = flag('FRUSTUM_NEXT_PREFETCH', True)
         self.fp8 = None
         self.fp8_hits = self.fp8_misses = 0
@@ -190,7 +191,8 @@ class ExpertRuntime:
         if self.norm_topk:
             weights = weights / weights.sum(-1, keepdim=True)
         weights = weights.to(x.dtype)
-        keys = [(layer, e) for e in sorted(set(chosen.flatten().tolist()))]
+        selected = chosen.flatten().tolist()
+        keys = [(layer, e) for e in sorted(set(selected))]
         store = self.store
         store.begin_layer(keys)
         store.prefetch(keys)
@@ -203,6 +205,32 @@ class ExpertRuntime:
         keys.sort(key=lambda key: 0 if (self.fp8 and key in self.fp8) or key in store.cache else
                   1 if key in store.ram else 2)
         result = torch.zeros_like(x, dtype=torch.float32)
+        if self.packed_routes and x.shape[0] == 1:
+            # topk gives distinct columns. Each active expert has exactly
+            # one row, so no dynamic-size GPU nonzero or scatter is needed.
+            ranks = {expert: rank for rank, expert in enumerate(selected)}
+            for key in keys:
+                self.usage[key] += 1
+                out = apply(x, self.expert_weights(key)) * weights[0, ranks[key[1]]]
+                result.add_(out.float())
+            return result
+        if self.packed_routes:
+            # selected is already on the CPU for cache lookup. Bucket its
+            # flat positions in row-major order, preserving torch.where
+            # order within each expert and cache order between experts.
+            groups = {key[1]: [] for key in keys}
+            for offset, expert in enumerate(selected):
+                groups[expert].append(offset)
+            lengths = [len(groups[key[1]]) for key in keys]
+            flat = [pos for key in keys for pos in groups[key[1]]]
+            indices = torch.tensor(flat, device=x.device, dtype=torch.long)
+            all_rows = indices.div(self.top_k, rounding_mode='floor')
+            coefficients = weights.flatten().index_select(0, indices).unsqueeze(1)
+            for key, rows, coeff in zip(keys, all_rows.split(lengths), coefficients.split(lengths)):
+                self.usage[key] += len(rows)
+                out = apply(x[rows], self.expert_weights(key)) * coeff
+                result.index_add_(0, rows, out.float())
+            return result
         for key in keys:
             rows, rank = torch.where(chosen == key[1])
             self.usage[key] += len(rows)
@@ -212,7 +240,7 @@ class ExpertRuntime:
 
     def runtime_stats(self):
         totals = self.store.ledger.totals() if hasattr(self.store, 'ledger') else {}
-        return dict(fp8=self.fp8 is not None, fp8_hits=self.fp8_hits, fp8_misses=self.fp8_misses,
+        return dict(packed_routes=self.packed_routes, fp8=self.fp8 is not None, fp8_hits=self.fp8_hits, fp8_misses=self.fp8_misses,
                     fp8_experts=len(self.fp8) if self.fp8 is not None else 0, next_prefetch=self.next_prefetch,
                     speculative={k: v for k, v in totals.items() if k.startswith('speculative')})
 

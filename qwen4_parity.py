@@ -152,6 +152,7 @@ def main():
         folder = Path(tmp) / 'model'
         folder.mkdir()
         os.environ['FRUSTUM_STATE_DIR'] = str(Path(tmp) / 'state')
+        os.environ['FRUSTUM_SAVED_CHATS'] = '1'  # exercise opt-in restore in the temporary directory
         state = save_checkpoint(ref, mtp, config, folder, dtype)
         dense = sum(v.numel() * v.element_size() for k, v in state.items()
                     if '.mlp.experts.' not in k and k != 'model.embed_tokens.weight' and '.ngram_embedding.' not in k

@@ -5,3 +5,5 @@ verify_runs/
 backup_v0.4/
 frustum_snapshot.tar
 *.tar
+
+bench_runs/

@@ -53,3 +53,40 @@ CPU checks from the checkout:
     python runtime_selftest.py
 
 The tests compare the offline floor to exhaustive eviction, heap selection to a full scan, and both GPU replacement policies to a threaded CPU fixture that checks expert bytes, reads and uploads. GPU speed and full-checkpoint correctness still need independent validation.
+
+## Paired hardware benchmark
+
+Run one of these commands from a checkout with your own model path. Use `--dry-run` to see the process count before committing GPU time.
+
+    python bench_v013.py --engine deepseek --model PATH --runs 4 --tokens 48
+    python bench_v013.py --engine qwen-next --model PATH --runs 4 --tokens 48
+    python bench_v013.py --engine qwen4 --model PATH --runs 4 --tokens 48
+
+DeepSeek compares default and coverage. Qwen compares default, coverage, packed routes and both. Each run starts in a fresh process. Four repetitions rotate each Qwen configuration through every position. OS file caches are not purged. The Qwen benchmark uses the same lighthouse prompt as v0.12. These commands can take a long time on an external SSD.
+
+Inspect `bench_runs/<timestamp>/report.json`. The report includes median first-token time after loading, seconds per decode token, demand reads, expert reader bytes and peak reserved VRAM. Reader bytes include speculative work and can differ from device traffic. Positive paired reduction means faster decode. The tool suppresses percentages on different or empty token sequences and exits unsuccessfully. Check the budget warnings and per-run values before interpreting small differences. Keep raw evidence private.
+
+### Packed Qwen routing
+
+`FRUSTUM_PACKED_ROUTES=1` reuses the selected expert IDs that already crossed to the CPU for cache lookup. A single token needs only the rank of each selected expert. On longer inputs a single flat index tensor maps rows and mixture coefficients into expert order. This removes a dynamic-size `torch.where` per active expert. It preserves the order used by the current cache. Changing the cache itself can change floating-point summation order. Both experiments default off pending GPU measurements.
+
+### Reference checks
+
+Tiny random checkpoints on CPU, seed 0, torch 2.15.0+cpu and Transformers 5.27.0. Each forward comparison covers 90 positions. Reads cover the entire test, including Qwen4's extra rollback and draft checks. Counts are demand misses from the cache, not measured physical SSD reads.
+
+| Model | Type | Default reads | Both enabled | Top-token agreement with Transformers, both configurations |
+|---|---|---:|---:|---:|
+| Qwen3-Next | FP32 | 152 | 118 | 100% |
+| Qwen3-Next | BF16 | 164 | 120 | 76.7% |
+| Qwen4 | FP32 | 1676 | 1097 | 100% |
+| Qwen4 | BF16 | 1777 | 1069 | 91.1% |
+
+The BF16 tests compare error against a float32 evaluation of the same rounded weights and allow 20% above the reference's own error. Passing that check does not establish token equivalence. These small random models do not measure production quality or latency.
+
+To reproduce, run each parity script with both switches at 0 and again at 1. They enable saved state in a temporary directory to check restore behavior.
+
+    python qwen_next_parity.py
+    python qwen_next_parity.py --dtype bf16
+    python qwen4_parity.py
+    python qwen4_parity.py --dtype bf16
+    python -m unittest test_v013

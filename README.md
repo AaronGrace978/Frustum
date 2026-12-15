@@ -10,7 +10,9 @@ Try it without a checkpoint from the repository root:
 
 On the two-pass trace at these simulated capacities, repeat reads fall from 119 to 56. At 128 GPU and 256 RAM slots, LRU wins. The new policy is off by default. GPU throughput has not been measured for v0.13.
 
-Earlier measurements: Measured on an RTX 5060 Ti with the checkpoint on a USB SSD: DeepSeek decode **5.69 → 4.06 s/token** (v0.8, unbuffered reads), and follow-up turns start replying up to **51% sooner** (v0.9, batched follow-up prompts). See below. Live v0.5.1 benchmarks from a first test session are further down. The numbers under "History and recorded evidence" were measured with v0.4. Run the verification and benchmark steps below to get current numbers for your machine.
+On Qwen, `FRUSTUM_PACKED_ROUTES=1` reuses the selected expert IDs to remove per-expert GPU row searches. This is experimental and off by default. Run [the paired hardware benchmark](CHANGES_v0.13.md#paired-hardware-benchmark) to check either switch on your machine.
+
+Earlier measurements on an RTX 5060 Ti with the checkpoint on a USB SSD: DeepSeek decode **5.69 → 4.06 s/token** (v0.8, unbuffered reads), and follow-up turns start replying up to **51% sooner** (v0.9, batched follow-up prompts). See below. Live v0.5.1 benchmarks from a first test session are further down. The numbers under "History and recorded evidence" were measured with v0.4. Run the verification and benchmark steps below to get current numbers for your machine.
 
 **Whitepaper:** [`whitepaper/Frustum_loader_Whitepaper_v0.12.0.pdf`](whitepaper/Frustum_loader_Whitepaper_v0.12.0.pdf) documents the design, the v0.5.1 live benchmarks, v0.7's I/O/roofline tooling and the v0.8 and v0.9 measured results. Details and evidence: [`CHANGES_v0.10.md`](CHANGES_v0.10.md) and `v10_logs/`; [`CHANGES_v0.9.md`](CHANGES_v0.9.md) and `v09_logs/`; [`CHANGES_v0.8.md`](CHANGES_v0.8.md) and `v08_logs/`; [`CHANGES_v0.7.md`](CHANGES_v0.7.md) and `v07_logs/`. Rebuild the current whitepaper with `python whitepaper/build_whitepaper.py`. Earlier editions are in `whitepaper/archive/`.
 
